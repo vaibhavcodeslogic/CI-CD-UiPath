@@ -115,38 +115,77 @@ jobs:
           $version = "${{ env.VERSION }}"
           $folderPath = "${{ env.FOLDER_PATH }}"
 
+          Write-Host "Checking existing processes in '$folderPath'..."
+          $listRaw = uip or processes list --folder-path "$folderPath" --output json 2>&1
+          $listExit = $LASTEXITCODE
+          $listText = ($listRaw | Out-String).Trim()
+
           $exists = $false
-          $listJson = uip or processes list --folder-path "$folderPath" --output json 2>$null
-          if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace(($listJson | Out-String))) {
+
+          if ($listExit -eq 0 -and -not [string]::IsNullOrWhiteSpace($listText)) {
             try {
-              $parsed = ($listJson | Out-String) | ConvertFrom-Json -ErrorAction Stop
-              $items = if ($parsed -is [System.Array]) { $parsed } elseif ($parsed.value) { $parsed.value } elseif ($parsed.items) { $parsed.items } else { @($parsed) }
+              $parsed = $listText | ConvertFrom-Json -ErrorAction Stop
+              $items = if ($parsed -is [System.Array]) {
+                $parsed
+              } elseif ($parsed.Data) {
+                @($parsed.Data)
+              } elseif ($parsed.value) {
+                @($parsed.value)
+              } elseif ($parsed.items) {
+                @($parsed.items)
+              } else {
+                @($parsed)
+              }
+
               foreach ($item in $items) {
-                $candidate = ($item.Name, $item.ProcessKey, $item.PackageKey) | Where-Object { $_ } | Select-Object -First 1
-                if ($candidate -ieq $processName) {
+                $candidates = @(
+                  $item.Name, $item.name,
+                  $item.Title, $item.title,
+                  $item.ProcessKey, $item.processKey,
+                  $item.PackageKey, $item.packageKey,
+                  $item.Key, $item.key
+                ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+
+                if ($candidates -contains $processName -or ($candidates | Where-Object { $_ -ieq $processName })) {
                   $exists = $true
                   break
                 }
               }
             } catch {
-              $exists = (($listJson | Out-String) -match "(?im)\b$([regex]::Escape($processName))\b")
+              Write-Host "JSON parse fallback for processes list (exit=$listExit)."
+              $exists = ($listText -match "(?im)\b$([regex]::Escape($processName))\b")
             }
+          } else {
+            Write-Warning "processes list exited with $listExit. Output: $listText"
           }
 
           if ($exists) {
-            Write-Host "Process '$processName' already exists in '$folderPath'. Updating version to $version..."
-            uip or processes update `
+            Write-Host "Found existing process '$processName' in '$folderPath'. Attempting update to version $version..."
+            uip or processes --help
+            $updateOut = uip or processes update `
               --name "$processName" `
               --package-key "$processName" `
               --package-version "$version" `
               --folder-path "$folderPath" `
-              --entry-point "Main.xaml"
+              --entry-point "Main.xaml" 2>&1
+            $updateExit = $LASTEXITCODE
+            Write-Host ($updateOut | Out-String)
+            if ($updateExit -ne 0) {
+              exit $updateExit
+            }
           } else {
-            Write-Host "Process '$processName' not found in '$folderPath'. Creating..."
-            uip or processes create `
+            Write-Host "Process '$processName' not confirmed in '$folderPath' (listExit=$listExit). Creating..."
+            $createOut = uip or processes create `
               --name "$processName" `
               --package-key "$processName" `
               --package-version "$version" `
               --folder-path "$folderPath" `
-              --entry-point "Main.xaml"
+              --entry-point "Main.xaml" 2>&1
+            $createExit = $LASTEXITCODE
+            Write-Host ($createOut | Out-String)
+            if ($createExit -ne 0) {
+              Write-Host "--- Available 'uip or processes' subcommands ---"
+              uip or processes --help
+              exit $createExit
+            }
           }
