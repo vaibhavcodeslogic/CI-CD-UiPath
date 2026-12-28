@@ -89,31 +89,71 @@ jobs:
           uip rpa publish $nupkg.FullName
 
       - name: Ensure Nested Orchestrator Folders Exist
-        shell: pwsh
-        run: |
-          $rawPath = "${{ env.FOLDER_PATH }}".Trim()
-          $segments = ($rawPath -split '[/\\]') | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+              shell: pwsh
+              run: |
+                $rawPath = "${{ env.FOLDER_PATH }}".Trim()
+                $segments = ($rawPath -split '[/\\]') | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
 
-          $existing = uip or folders list --limit 500 --all-fields 2>$null | Out-String
-          $currentPath = ""
+                function Get-OrchestratorFolders {
+                  $raw = uip or folders list --limit 500 --all-fields --output json 2>$null
+                  if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace(($raw | Out-String))) {
+                    $raw = uip or folders list --limit 500 --all-fields 2>$null
+                  }
+                  $text = ($raw | Out-String).Trim()
+                  $paths = New-Object System.Collections.Generic.HashSet[string]([System.StringComparer]::OrdinalIgnoreCase)
 
-          foreach ($segment in $segments) {
-            if ([string]::IsNullOrEmpty($currentPath)) {
-              $currentPath = $segment
-            } else {
-              $currentPath = "$currentPath/$segment"
-            }
+                  try {
+                    $parsed = $text | ConvertFrom-Json -ErrorAction Stop
+                    $items = if ($parsed -is [System.Array]) { $parsed } elseif ($parsed.value) { $parsed.value } elseif ($parsed.items) { $parsed.items } else { @($parsed) }
+                    foreach ($item in $items) {
+                      foreach ($prop in @('FullyQualifiedName', 'FullName', 'Path', 'DisplayName', 'Name')) {
+                        $val = $item.$prop
+                        if ($val) {
+                          [void]$paths.Add(($val.ToString().Trim('/\')))
+                        }
+                      }
+                    }
+                  } catch {
+                    foreach ($line in ($text -split "`r?`n")) {
+                      if (-not [string]::IsNullOrWhiteSpace($line)) {
+                        [void]$paths.Add($line.Trim())
+                      }
+                    }
+                  }
+                  return $paths
+                }
 
-            if ($existing -notmatch [regex]::Escape($currentPath)) {
-              Write-Host "Creating folder '$currentPath'..."
-              uip or folders create "$currentPath"
-              $existing = uip or folders list --limit 500 --all-fields 2>$null | Out-String
-            } else {
-              Write-Host "Folder '$currentPath' already exists."
-            }
-          }
+                $existingPaths = Get-OrchestratorFolders
+                $currentPath = ""
 
-          "RESOLVED_FOLDER_PATH=$currentPath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding UTF8
+                foreach ($segment in $segments) {
+                  $currentPath = if ([string]::IsNullOrEmpty($currentPath)) { $segment } else { "$currentPath/$segment" }
+
+                  $exists = $existingPaths.Contains($currentPath) -or
+                    ($existingPaths | Where-Object { $_ -replace '\\', '/' -ieq $currentPath } | Select-Object -First 1)
+
+                  if ($exists) {
+                    Write-Host "Folder '$currentPath' already exists. Using it."
+                    continue
+                  }
+
+                  Write-Host "Folder '$currentPath' not found. Creating..."
+                  $createOutput = uip or folders create "$currentPath" 2>&1 | Out-String
+                  $createExit = $LASTEXITCODE
+
+                  if ($createExit -ne 0) {
+                    if ($createOutput -match 'already exist|duplicate|conflict|409') {
+                      Write-Host "Folder '$currentPath' already exists (reported by Orchestrator). Using it."
+                    } else {
+                      Write-Error "Failed to create folder '$currentPath': $createOutput"
+                      exit $createExit
+                    }
+                  }
+
+                  $existingPaths = Get-OrchestratorFolders
+                }
+
+                "RESOLVED_FOLDER_PATH=$currentPath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding UTF8
 
       - name: Deploy Process to Orchestrator
         shell: pwsh
