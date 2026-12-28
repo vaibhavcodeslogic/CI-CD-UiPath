@@ -13,11 +13,14 @@ env:
 
 jobs:
   deploy:
-    runs-on: windows-latest   # Studio project, use Windows runner
+    runs-on: windows-latest
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -27,37 +30,41 @@ jobs:
       - name: Setup .NET 8
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: "8.0.x"
 
       - name: Install uip CLI
+        shell: pwsh
         run: |
           npm install -g "@uipath/cli@${{ env.UIP_CLI_VERSION }}"
           uip tools install rpa
 
       - name: Login to UiPath
+        shell: pwsh
         env:
           UIPATH_CLIENT_ID: ${{ secrets.UIPATH_CLIENT_ID }}
           UIPATH_CLIENT_SECRET: ${{ secrets.UIPATH_CLIENT_SECRET }}
         run: |
           uip login `
-            --client-id env.UIPATH_CLIENT_ID `
-            --client-secret env.UIPATH_CLIENT_SECRET `
+            --client-id $env:UIPATH_CLIENT_ID `
+            --client-secret $env:UIPATH_CLIENT_SECRET `
             --tenant "${{ vars.UIPATH_TENANT }}"
 
       - name: Pack Project
+        shell: pwsh
         run: |
-          uip rpa pack ${{ env.PROJECT_DIR }} ./dist `
-            --package-version ${{ env.VERSION }}
+          uip rpa pack "${{ env.PROJECT_DIR }}" ./dist `
+            --package-version "${{ env.VERSION }}"
 
       - name: Publish Package
+        shell: pwsh
         run: |
           $nupkg = Get-ChildItem ./dist/*.nupkg | Select-Object -First 1
           uip rpa publish $nupkg.FullName
 
       - name: Deploy Process to Orchestrator
+        shell: pwsh
         run: |
-          $nupkg = Get-ChildItem ./dist/*.nupkg | Select-Object -First 1
-          $version = ${{ env.VERSION }}
+          $version = "${{ env.VERSION }}"
           uip or processes create `
             --name "${{ env.PACKAGE_NAME }}" `
             --package-key "${{ env.PACKAGE_NAME }}" `
