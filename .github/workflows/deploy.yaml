@@ -120,7 +120,7 @@ jobs:
           $listExit = $LASTEXITCODE
           $listText = ($listRaw | Out-String).Trim()
 
-          $exists = $false
+          $matchedKey = $null
 
           if ($listExit -eq 0 -and -not [string]::IsNullOrWhiteSpace($listText)) {
             try {
@@ -142,39 +142,35 @@ jobs:
                   $item.Name, $item.name,
                   $item.Title, $item.title,
                   $item.ProcessKey, $item.processKey,
-                  $item.PackageKey, $item.packageKey,
-                  $item.Key, $item.key
+                  $item.PackageKey, $item.packageKey
                 ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
 
                 if ($candidates -contains $processName -or ($candidates | Where-Object { $_ -ieq $processName })) {
-                  $exists = $true
+                  $matchedKey = ($item.Key, $item.key, $item.Id, $item.id, $item.ReleaseKey) |
+                    Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
+                    Select-Object -First 1
                   break
                 }
               }
             } catch {
-              Write-Host "JSON parse fallback for processes list (exit=$listExit)."
-              $exists = ($listText -match "(?im)\b$([regex]::Escape($processName))\b")
+              Write-Warning "Failed to parse processes list JSON: $_"
             }
           } else {
             Write-Warning "processes list exited with $listExit. Output: $listText"
           }
 
-          if ($exists) {
-            Write-Host "Found existing process '$processName' in '$folderPath'. Attempting update to version $version..."
-            uip or processes --help
-            $updateOut = uip or processes update `
-              --name "$processName" `
-              --package-key "$processName" `
+          if ($matchedKey) {
+            Write-Host "Found existing process '$processName' (key: $matchedKey) in '$folderPath'. Updating version to $version..."
+            $updateOut = uip or processes update-version "$matchedKey" `
               --package-version "$version" `
-              --folder-path "$folderPath" `
-              --entry-point "Main.xaml" 2>&1
+              --folder-path "$folderPath" 2>&1
             $updateExit = $LASTEXITCODE
             Write-Host ($updateOut | Out-String)
             if ($updateExit -ne 0) {
               exit $updateExit
             }
           } else {
-            Write-Host "Process '$processName' not confirmed in '$folderPath' (listExit=$listExit). Creating..."
+            Write-Host "Process '$processName' not found in '$folderPath'. Creating..."
             $createOut = uip or processes create `
               --name "$processName" `
               --package-key "$processName" `
@@ -184,8 +180,6 @@ jobs:
             $createExit = $LASTEXITCODE
             Write-Host ($createOut | Out-String)
             if ($createExit -ne 0) {
-              Write-Host "--- Available 'uip or processes' subcommands ---"
-              uip or processes --help
               exit $createExit
             }
           }
