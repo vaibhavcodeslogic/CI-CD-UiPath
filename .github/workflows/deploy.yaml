@@ -3,6 +3,9 @@ name: Deploy UiPath Standalone Process
 on:
   push:
     branches: [ main ]
+    paths:
+      - "CICD_Practice/**"
+      - ".github/workflows/deploy.yaml"
 
 env:
   NODE_VERSION: "22"
@@ -10,6 +13,7 @@ env:
   PROJECT_DIR: "./CICD_Practice"
   PACKAGE_NAME: "CICD_Practice"
   VERSION: "1.0.${{ github.run_number }}"
+  FOLDER_PATH: ${{ vars.UIPATH_FOLDER_PATH || 'Shared' }}
 
 jobs:
   deploy:
@@ -29,6 +33,20 @@ jobs:
           git -C "$repoDir" remote add origin "https://x-access-token:${env:GH_TOKEN}@github.com/${{ github.repository }}.git"
           git -C "$repoDir" fetch --depth=1 origin main
           git -C "$repoDir" checkout -B main FETCH_HEAD
+
+      - name: Extract Release Notes from Latest Commit
+        shell: pwsh
+        run: |
+          $msg = (git log -1 --pretty=%B).Trim()
+          if ([string]::IsNullOrWhiteSpace($msg)) {
+            $msg = "Deployed commit ${{ github.sha }}"
+          }
+          Set-Content -Path "./release-notes.txt" -Value $msg -Encoding UTF8
+
+          $delimiter = "EOF_" + [guid]::NewGuid().ToString("N")
+          "RELEASE_NOTES<<$delimiter" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding UTF8
+          $msg | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding UTF8
+          $delimiter | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding UTF8
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -61,13 +79,41 @@ jobs:
         shell: pwsh
         run: |
           uip rpa pack "${{ env.PROJECT_DIR }}" ./dist `
-            --package-version "${{ env.VERSION }}"
+            --package-version "${{ env.VERSION }}" `
+            --release-notes "$env:RELEASE_NOTES"
 
       - name: Publish Package
         shell: pwsh
         run: |
           $nupkg = Get-ChildItem ./dist/*.nupkg | Select-Object -First 1
           uip rpa publish $nupkg.FullName
+
+      - name: Ensure Nested Orchestrator Folders Exist
+        shell: pwsh
+        run: |
+          $rawPath = "${{ env.FOLDER_PATH }}".Trim()
+          $segments = ($rawPath -split '[/\\]') | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+
+          $existing = uip or folders list --limit 500 --all-fields 2>$null | Out-String
+          $currentPath = ""
+
+          foreach ($segment in $segments) {
+            if ([string]::IsNullOrEmpty($currentPath)) {
+              $currentPath = $segment
+            } else {
+              $currentPath = "$currentPath/$segment"
+            }
+
+            if ($existing -notmatch [regex]::Escape($currentPath)) {
+              Write-Host "Creating folder '$currentPath'..."
+              uip or folders create "$currentPath"
+              $existing = uip or folders list --limit 500 --all-fields 2>$null | Out-String
+            } else {
+              Write-Host "Folder '$currentPath' already exists."
+            }
+          }
+
+          "RESOLVED_FOLDER_PATH=$currentPath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding UTF8
 
       - name: Deploy Process to Orchestrator
         shell: pwsh
@@ -77,5 +123,5 @@ jobs:
             --name "${{ env.PACKAGE_NAME }}" `
             --package-key "${{ env.PACKAGE_NAME }}" `
             --package-version "$version" `
-            --folder-path "Shared" `
+            --folder-path "$env:RESOLVED_FOLDER_PATH" `
             --entry-point "Main.xaml"
