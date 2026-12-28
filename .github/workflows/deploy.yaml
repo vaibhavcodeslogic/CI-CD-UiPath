@@ -16,11 +16,19 @@ jobs:
     runs-on: windows-latest
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 0
+      - name: Checkout (SHA-256)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $repoDir = "${{ github.workspace }}"
+          if (Test-Path "$repoDir\.git") {
+            Remove-Item -Recurse -Force "$repoDir\.git"
+          }
+          git init --object-format=sha256 "$repoDir"
+          git -C "$repoDir" remote add origin "https://x-access-token:${env:GH_TOKEN}@github.com/${{ github.repository }}.git"
+          git -C "$repoDir" fetch --depth=1 origin main
+          git -C "$repoDir" checkout -B main FETCH_HEAD
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
