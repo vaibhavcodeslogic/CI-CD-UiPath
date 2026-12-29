@@ -251,7 +251,7 @@ jobs:
 1. Log in to **UiPath Automation Cloud**.
 2. Go to **Admin Center → External Applications**.
 3. Create a **Confidential application** and add the following **Application Scopes**:
-   * **Orchestrator:** `OR.Execution`, `OR.Folders`, `OR.Jobs`, `OR.Machines`, `OR.Queues`, `OR.Robots`
+   * **Orchestrator:** `OR.Execution`, `OR.Folders.Read`
    * **Solutions Management:** `Solutions.Deployments`, `Solutions.Packages`
 4. Save the application and copy the **App ID (Client ID)** and **App Secret (Client Secret)**.
 
