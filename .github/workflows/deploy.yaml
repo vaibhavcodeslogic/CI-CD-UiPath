@@ -9,7 +9,7 @@ on:
 
 env:
   NODE_VERSION: "22"
-  UIP_CLI_VERSION: ">=1.205.0"
+  UIP_CLI_VERSION: ">=1.204.0"
   PROJECT_DIR: "./CICD_Practice"
   PACKAGE_NAME: "CICD_Practice"
   VERSION: "1.0.${{ github.run_number }}"
